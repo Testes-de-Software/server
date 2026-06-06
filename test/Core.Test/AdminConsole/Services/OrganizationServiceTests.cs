@@ -1389,13 +1389,6 @@ public class OrganizationServiceTests
             .Run(default, default);
     }
 
-
-    // ----------------------------------------------------------------------------------
-    // PTOSS-2 Func 2 - Caixa-preta (classes de equivalencia) das guard clauses de
-    // AdjustSeatsAsync. Substitui OrganizationService.ValidateSeatsAsync (inexistente).
-    // Cada teste exercita uma classe invalida distinta de entrada/estado.
-    // ----------------------------------------------------------------------------------
-
     // EC1: organizacao inexistente -> NotFoundException
     [Theory, BitAutoData]
     public async Task AdjustSeatsAsync_OrganizationNotFound_ThrowsNotFoundException(
