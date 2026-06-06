@@ -1389,6 +1389,225 @@ public class OrganizationServiceTests
             .Run(default, default);
     }
 
+
+    // ----------------------------------------------------------------------------------
+    // PTOSS-2 Func 2 - Caixa-preta (classes de equivalencia) das guard clauses de
+    // AdjustSeatsAsync. Substitui OrganizationService.ValidateSeatsAsync (inexistente).
+    // Cada teste exercita uma classe invalida distinta de entrada/estado.
+    // ----------------------------------------------------------------------------------
+
+    // EC1: organizacao inexistente -> NotFoundException
+    [Theory, BitAutoData]
+    public async Task AdjustSeatsAsync_OrganizationNotFound_ThrowsNotFoundException(
+        Guid organizationId, SutProvider<OrganizationService> sutProvider)
+    {
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organizationId).Returns((Organization)null);
+
+        await Assert.ThrowsAsync<NotFoundException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organizationId, 1));
+    }
+
+    // EC2: organizacao sem limite de seats (Seats == null)
+    [Theory, PaidOrganizationCustomize(CheckedPlanType = PlanType.EnterpriseAnnually), BitAutoData]
+    public async Task AdjustSeatsAsync_NullSeats_ThrowsBadRequestException(
+        Organization organization, SutProvider<OrganizationService> sutProvider)
+    {
+        organization.Seats = null;
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organization.Id).Returns(organization);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organization.Id, 1));
+        Assert.Contains("no seat limit", ex.Message);
+    }
+
+    // EC3: sem metodo de pagamento (GatewayCustomerId vazio)
+    [Theory, PaidOrganizationCustomize(CheckedPlanType = PlanType.EnterpriseAnnually), BitAutoData]
+    public async Task AdjustSeatsAsync_NoPaymentMethod_ThrowsBadRequestException(
+        Organization organization, SutProvider<OrganizationService> sutProvider)
+    {
+        organization.Seats = 10;
+        organization.GatewayCustomerId = string.Empty;
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organization.Id).Returns(organization);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organization.Id, 1));
+        Assert.Contains("No payment method found", ex.Message);
+    }
+
+    // EC4: sem assinatura (GatewaySubscriptionId vazio)
+    [Theory, PaidOrganizationCustomize(CheckedPlanType = PlanType.EnterpriseAnnually), BitAutoData]
+    public async Task AdjustSeatsAsync_NoSubscription_ThrowsBadRequestException(
+        Organization organization, SutProvider<OrganizationService> sutProvider)
+    {
+        organization.Seats = 10;
+        organization.GatewayCustomerId = "cus_123";
+        organization.GatewaySubscriptionId = string.Empty;
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organization.Id).Returns(organization);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organization.Id, 1));
+        Assert.Contains("No subscription found", ex.Message);
+    }
+
+    // EC5: plano nao permite seats adicionais (Free)
+    [Theory, PaidOrganizationCustomize(CheckedPlanType = PlanType.Free), BitAutoData]
+    public async Task AdjustSeatsAsync_PlanWithoutAdditionalSeatsOption_ThrowsBadRequestException(
+        Organization organization, SutProvider<OrganizationService> sutProvider)
+    {
+        organization.Seats = 2;
+        organization.GatewayCustomerId = "cus_123";
+        organization.GatewaySubscriptionId = "sub_123";
+
+        var plan = MockPlans.Get(organization.PlanType);
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organization.Id).Returns(organization);
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(organization.PlanType).Returns(plan);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organization.Id, 1));
+        Assert.Contains("Plan does not allow additional seats", ex.Message);
+    }
+
+    // EC6: total resultante <= 0 (limite inferior)
+    [Theory, PaidOrganizationCustomize(CheckedPlanType = PlanType.EnterpriseAnnually), BitAutoData]
+    public async Task AdjustSeatsAsync_NewSeatTotalZeroOrLess_ThrowsBadRequestException(
+        Organization organization, SutProvider<OrganizationService> sutProvider)
+    {
+        organization.Seats = 1;
+        organization.GatewayCustomerId = "cus_123";
+        organization.GatewaySubscriptionId = "sub_123";
+        organization.UseSecretsManager = false;
+
+        var plan = MockPlans.Get(organization.PlanType);
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organization.Id).Returns(organization);
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(organization.PlanType).Returns(plan);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organization.Id, -1));
+        Assert.Contains("at least 1 seat", ex.Message);
+    }
+
+    // EC7: reducao abaixo dos seats ocupados, sem patrocinios
+    [Theory, PaidOrganizationCustomize(CheckedPlanType = PlanType.EnterpriseAnnually), BitAutoData]
+    public async Task AdjustSeatsAsync_ReducingBelowOccupiedSeats_ThrowsBadRequestException(
+        Organization organization, SutProvider<OrganizationService> sutProvider)
+    {
+        organization.Seats = 10;
+        organization.GatewayCustomerId = "cus_123";
+        organization.GatewaySubscriptionId = "sub_123";
+        organization.UseSecretsManager = false;
+        organization.UseAdminSponsoredFamilies = false;
+
+        var plan = MockPlans.Get(organization.PlanType);
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organization.Id).Returns(organization);
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(organization.PlanType).Returns(plan);
+        sutProvider.GetDependency<IOrganizationRepository>()
+            .GetOccupiedSeatCountByOrganizationIdAsync(organization.Id)
+            .Returns(new OrganizationSeatCounts { Users = 8, Sponsored = 0 });
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organization.Id, -5));
+        Assert.Contains("seats filled", ex.Message);
+    }
+
+    // EC8: reducao abaixo dos seats ocupados, COM patrocinios (sub-ramo distinto)
+    [Theory, PaidOrganizationCustomize(CheckedPlanType = PlanType.EnterpriseAnnually), BitAutoData]
+    public async Task AdjustSeatsAsync_ReducingBelowOccupiedSeatsWithSponsorships_ThrowsBadRequestException(
+        Organization organization, SutProvider<OrganizationService> sutProvider)
+    {
+        organization.Seats = 10;
+        organization.GatewayCustomerId = "cus_123";
+        organization.GatewaySubscriptionId = "sub_123";
+        organization.UseSecretsManager = false;
+        organization.UseAdminSponsoredFamilies = false;
+
+        var plan = MockPlans.Get(organization.PlanType);
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organization.Id).Returns(organization);
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(organization.PlanType).Returns(plan);
+        sutProvider.GetDependency<IOrganizationRepository>()
+            .GetOccupiedSeatCountByOrganizationIdAsync(organization.Id)
+            .Returns(new OrganizationSeatCounts { Users = 4, Sponsored = 4 });
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organization.Id, -5));
+        Assert.Contains("sponsored families", ex.Message);
+    }
+
+    // EC9: seats de Secrets Manager excederiam os de Password Manager
+    [Theory, PaidOrganizationCustomize(CheckedPlanType = PlanType.EnterpriseAnnually), BitAutoData]
+    public async Task AdjustSeatsAsync_SecretsManagerSeatsExceedPasswordManager_ThrowsBadRequestException(
+        Organization organization, SutProvider<OrganizationService> sutProvider)
+    {
+        organization.Seats = 10;
+        organization.SmSeats = 20;
+        organization.GatewayCustomerId = "cus_123";
+        organization.GatewaySubscriptionId = "sub_123";
+        organization.UseSecretsManager = true;
+
+        var plan = MockPlans.Get(organization.PlanType);
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organization.Id).Returns(organization);
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(organization.PlanType).Returns(plan);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organization.Id, 1));
+        Assert.Contains("Secrets Manager seats", ex.Message);
+    }
+
+    // Plano de teste para exercitar D6a (BaseSeats) e D7 (MaxAdditionalSeats), que nenhum
+    // plano-mock padrao consegue acionar (todos tem BaseSeats=0 e MaxAdditionalSeats nulo).
+    private record PtossSeatLimitPlan : StaticStorePlan
+    {
+        public PtossSeatLimitPlan(int baseSeats, int? maxAdditionalSeats)
+        {
+            Type = PlanType.EnterpriseAnnually;
+            PasswordManager = new PasswordManagerPlanFeatures
+            {
+                HasAdditionalSeatsOption = true,
+                BaseSeats = baseSeats,
+                MaxAdditionalSeats = maxAdditionalSeats,
+            };
+        }
+    }
+
+    // EC10 (D6a): total resultante abaixo do minimo do plano
+    [Theory, PaidOrganizationCustomize(CheckedPlanType = PlanType.EnterpriseAnnually), BitAutoData]
+    public async Task AdjustSeatsAsync_BelowPlanMinimumSeats_ThrowsBadRequestException(
+        Organization organization, SutProvider<OrganizationService> sutProvider)
+    {
+        organization.Seats = 5;
+        organization.GatewayCustomerId = "cus_123";
+        organization.GatewaySubscriptionId = "sub_123";
+        organization.UseSecretsManager = false;
+
+        var plan = new PtossSeatLimitPlan(baseSeats: 5, maxAdditionalSeats: 10);
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organization.Id).Returns(organization);
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(organization.PlanType).Returns(plan);
+
+        // Seats 5, ajuste -3 -> total 2 < BaseSeats 5
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organization.Id, -3));
+        Assert.Contains("minimum of", ex.Message);
+    }
+
+    // EC11 (D7): excede o maximo de seats adicionais do plano
+    [Theory, PaidOrganizationCustomize(CheckedPlanType = PlanType.EnterpriseAnnually), BitAutoData]
+    public async Task AdjustSeatsAsync_AboveMaxAdditionalSeats_ThrowsBadRequestException(
+        Organization organization, SutProvider<OrganizationService> sutProvider)
+    {
+        organization.Seats = 5;
+        organization.GatewayCustomerId = "cus_123";
+        organization.GatewaySubscriptionId = "sub_123";
+        organization.UseSecretsManager = false;
+
+        var plan = new PtossSeatLimitPlan(baseSeats: 5, maxAdditionalSeats: 10);
+        sutProvider.GetDependency<IOrganizationRepository>().GetByIdAsync(organization.Id).Returns(organization);
+        sutProvider.GetDependency<IPricingClient>().GetPlanOrThrow(organization.PlanType).Returns(plan);
+
+        // Seats 5, ajuste +20 -> total 25 -> additionalSeats 20 > MaxAdditionalSeats 10
+        var ex = await Assert.ThrowsAsync<BadRequestException>(
+            () => sutProvider.Sut.AdjustSeatsAsync(organization.Id, 20));
+        Assert.Contains("maximum of", ex.Message);
+    }
+
     [Theory, BitAutoData]
     public async Task AdjustStorageAsync_OrganizationNotFound_ThrowsNotFoundException(
         Guid organizationId, SutProvider<OrganizationService> sutProvider)
