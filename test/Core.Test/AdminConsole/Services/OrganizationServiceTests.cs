@@ -38,6 +38,7 @@ using Xunit;
 using Organization = Bit.Core.AdminConsole.Entities.Organization;
 using OrganizationUser = Bit.Core.Entities.OrganizationUser;
 using OrganizationUserInvite = Bit.Core.Models.Business.OrganizationUserInvite;
+using StaticStorePlan = Bit.Core.Models.StaticStore.Plan;
 
 namespace Bit.Core.Test.Services;
 
