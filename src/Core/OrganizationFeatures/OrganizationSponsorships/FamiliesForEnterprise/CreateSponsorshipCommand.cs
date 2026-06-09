@@ -90,7 +90,6 @@ public class CreateSponsorshipCommand(
         if (isAdminInitiated && sponsoringOrganization.Seats.HasValue)
         {
             var seatCounts = await organizationRepository.GetOccupiedSeatCountByOrganizationIdAsync(sponsoringOrganization.Id);
-            // Seats.HasValue ja garantido pelo if acima; utilitario centraliza a regra e nunca retorna negativo.
             var availableSeats = OrganizationSeatCalculator.GetAvailableSeats(sponsoringOrganization.Seats, seatCounts.Total);
 
             if (availableSeats <= 0)

@@ -78,7 +78,6 @@ public class RestoreOrganizationUserCommand(
 
         var organization = await organizationRepository.GetByIdAsync(organizationUser.OrganizationId);
         var seatCounts = await organizationRepository.GetOccupiedSeatCountByOrganizationIdAsync(organization.Id);
-        // ?? 0 preserva o comportamento original (plano ilimitado tratado como 0 nesta verificacao).
         var availableSeats = OrganizationSeatCalculator.GetAvailableSeats(organization.Seats, seatCounts.Total) ?? 0;
 
         if (availableSeats < 1)
